@@ -1,0 +1,6 @@
+{
+  "name": "sovereign-totp — Presentación Ejecutiva MVP",
+  "description": "Presentación ejecutiva y técnica del Producto Mínimo Viable (MVP) de sovereign-totp, servicio soberano de autenticación multifactorial (TOTP) basado en estándares abiertos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,95 @@
+================================================================================
+DOCUMENTO DE PRODUCTO MÍNIMO VIABLE (MVP)
+Proyecto: sovereign-totp — Servicio Soberano de Autenticación Multifactorial (TOTP)
+Licencia: Apache-2.0 | Estándares: RFC 6238 (TOTP), RFC 4226 (HOTP), JWT ES256
+================================================================================
+
+1. PROPÓSITO DEL MVP
+--------------------------------------------------------------------------------
+Demostrar un servicio completo de segundo factor de autenticación (2FA) basado en
+tiempo (TOTP) que funciona 100% en infraestructura propia o en local, sin depender
+de nubes comerciales ni aplicaciones autenticadoras propietarias externas.
+
+El MVP resuelve el ciclo completo:
+  [Usuario/Portal] -> [Enrolamiento QR/Base32] -> [Generación TOTP Offline (PWA)]
+  -> [Verificación + Anti-Replay + Lockout] -> [Emisión y Validación de JWT ES256]
+
+
+2. ALCANCE TÉCNICO DEL MVP (COMPONENTES ESENCIALES)
+--------------------------------------------------------------------------------
+A) Núcleo Criptográfico (backend/app/crypto/)
+   - Generación de códigos HOTP (RFC 4226) y TOTP (RFC 6238) con HMAC-SHA256 y
+     HMAC-SHA512 (SHA-1 opcional solo por compatibilidad).
+   - Generación de semillas CSPRNG, codificación Base32 y URI otpauth://.
+   - Cifrado en reposo de semillas con AES-256-GCM (nonce de 12 bytes y AAD).
+   - Firma y verificación de tokens JWT asimétricos ES256 + endpoint JWKS.
+   - Comparación en tiempo constante y 10 códigos de respaldo de un solo uso
+     almacenados únicamente como hash HMAC-SHA256 con pepper.
+
+B) Backend API y Persistencia (backend/app/{main.py,core,api/v1,models,schemas,services})
+   - POST /v1/enroll/start    -> Genera semilla cifrada, QR SVG y clave Base32.
+   - POST /v1/enroll/confirm  -> Valida el primer código TOTP, activa la cuenta
+                                 y entrega 10 códigos de respaldo (una sola vez).
+   - POST /v1/verify          -> Valida código TOTP vigente y emite JWT ES256
+                                 de corta duración (<= 5 min).
+   - POST /v1/verify/backup   -> Permite acceso único con código de respaldo.
+   - POST /v1/token/introspect y /v1/token/revoke -> Control de sesiones JWT.
+   - GET  /.well-known/jwks.json -> Llaves públicas para validar JWT sin red.
+   - GET  /health y /ready    -> Verificación de disponibilidad del servicio.
+
+C) Controles Mínimos de Seguridad y Privacidad (backend/app/{security,audit})
+   - Anti-replay: un código válido solo puede usarse una vez en su ventana.
+   - Rate limit por IP y por usuario + bloqueo progresivo (423/429) ante fuerza bruta.
+   - Autenticación de plataformas integradoras mediante X-API-Key (hash + tiempo constante).
+   - Auditoría seudonimizada (actor_hash e ip_hash con HMAC-SHA256 + pepper).
+
+D) Aplicación Cliente PWA (frontend/client/)
+   - Funciona en navegador y sin conexión a internet tras el primer cargado.
+   - Bóveda local en IndexedDB cifrada con WebCrypto (AES-256-GCM + PBKDF2-SHA256)
+     protegida por PIN del usuario (nunca guarda semillas en localStorage).
+   - Flujo de alta (importar URI otpauth://, Base32 o servidor), listado de
+     códigos con cuenta regresiva de 30 s y pantalla de verificación.
+
+E) Orquestación y Arranque (docker-compose.yml, Makefile, run.sh, run.bat, README.md)
+   - Modo Producción: contenedores aislados (Nginx TLS + FastAPI + PostgreSQL + Redis).
+   - Modo Local Rápido: arranque directo con SQLite y memoria sin requerir Docker.
+
+
+3. QUÉ QUEDA FUERA DEL MVP CORE (FASE 2 / EXTENSIÓN COMPLETA)
+--------------------------------------------------------------------------------
+(Incluido en el repositorio completo como módulos adicionales, no indispensables
+para validar el núcleo del MVP):
+- Consola Administrativa Web (frontend/admin-console/) con gestión de políticas,
+  rotación de claves en caliente y reinicio de dispositivo asistido.
+- Detector local de anomalías con Isolation Forest (backend/app/heuristics/).
+- SDKs empaquetados para Python/JS y Portal de Trámites de demostración (sdk/).
+- Pipeline CI/CD en GitLab, generación de SBOM y pruebas de carga k6.
+
+
+4. CÓMO EJECUTAR EL MVP EN LOCAL (SIN DOCKER)
+--------------------------------------------------------------------------------
+Requisitos: Python 3.11+ y Node.js 20+
+
+En Windows:
+  Hacer doble clic en: run.bat
+
+En Linux / macOS:
+  chmod +x run.sh && ./run.sh
+
+Servicios resultantes:
+  - Cliente PWA : http://localhost:5173
+  - API + Docs  : http://127.0.0.1:8000/v1/docs
+  - Salud API   : http://127.0.0.1:8000/health
+
+
+5. FLUJO DE PRUEBA MÍNIMA DEL MVP (CRITERIOS DE ACEPTACIÓN)
+--------------------------------------------------------------------------------
+1. [Bóveda]      Abrir http://localhost:5173 y crear un PIN numérico (6-12 dígitos).
+2. [Enrolar]     Importar una URI otpauth:// o iniciar alta con una API Key local
+                 (creada con infra/scripts/create_api_client.py).
+3. [Verificar]   Validar el código de 6 dígitos en POST /v1/verify -> HTTP 200 + JWT.
+4. [Anti-Replay] Reenviar el mismo código en los mismos 30 s -> HTTP 401 rechazado.
+5. [FuerzaBruta] Enviar 5 códigos inválidos seguidos -> HTTP 423 bloqueo temporal.
+6. [Offline]     Desconectar internet en el navegador y comprobar que la PWA sigue
+                 generando los códigos TOTP correctamente.
+================================================================================
